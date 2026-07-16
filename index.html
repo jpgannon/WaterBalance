@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Watershed water balance explorer</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/2.44.0/iconfont/tabler-icons.min.css">
+<style>
+  :root{
+    --surface-1:#f4f3ee; --surface-2:#ffffff; --border:#e1e0d9; --border-strong:#c3c2b7;
+    --text-primary:#0b0b0b; --text-secondary:#52514e; --text-muted:#898781; --radius:8px;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --surface-1:#242423; --surface-2:#1a1a19; --border:#2c2c2a; --border-strong:#383835;
+      --text-primary:#ffffff; --text-secondary:#c3c2b7; --text-muted:#898781;
+    }
+    body{background:#111111;}
+  }
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--text-primary); background:var(--surface-1);
+    max-width:760px; margin:0 auto; padding:2rem 1.25rem 4rem;
+  }
+  h1{font-size:20px;font-weight:500;margin:0 0 0.25rem;}
+  p.intro{color:var(--text-secondary);font-size:14px;margin:0 0 1.5rem;}
+  select, button, input[type="range"]{font-family:inherit;font-size:14px;}
+  select, button{
+    height:36px; border-radius:var(--radius); border:0.5px solid var(--border-strong);
+    background:var(--surface-2); color:var(--text-primary); padding:0 10px;
+  }
+  button{cursor:pointer;}
+  button:hover{background:var(--surface-1);}
+  input[type="checkbox"]{width:16px;height:16px;}
+  input[type="range"]{accent-color:#1D9E75;}
+  .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;}
+</style>
+</head>
+<body>
+
+<h1>Watershed water balance explorer</h1>
+<p class="intro">Adjust climate, vegetation, flashiness, and groundwater leakage to see how they shape precipitation, streamflow, storage, and water balance closure.</p>
+
+<h2 class="sr-only">Interactive watershed water balance explorer: choose a climate, vegetation type, flashiness, and groundwater leakage to simulate precipitation, streamflow, storage, and water balance closure error over multiple years, with an optional before and after vegetation removal comparison.</h2>
+
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:1rem;">
+  <div>
+    <label style="font-size:13px;color:var(--text-secondary);display:block;margin-bottom:4px;">Climate</label>
+    <select id="climate" style="width:100%;">
+      <option value="mediterranean">Mediterranean</option>
+      <option value="subtropical" selected>Humid subtropical</option>
+      <option value="continental">Snowmelt / continental</option>
+      <option value="arid">Arid</option>
+    </select>
+  </div>
+  <div>
+    <label style="font-size:13px;color:var(--text-secondary);display:block;margin-bottom:4px;">Vegetation</label>
+    <select id="veg" style="width:100%;">
+      <option value="forest">Forest (deep roots)</option>
+      <option value="grass" selected>Grassland</option>
+      <option value="sparse">Sparse / desert scrub</option>
+    </select>
+  </div>
+  <div>
+    <label style="font-size:13px;color:var(--text-secondary);display:block;margin-bottom:4px;">Years simulated</label>
+    <select id="years" style="width:100%;">
+      <option value="1">1</option>
+      <option value="3" selected>3</option>
+      <option value="5">5</option>
+      <option value="10">10</option>
+    </select>
+  </div>
+</div>
+
+<div style="display:flex;align-items:center;gap:12px;margin-bottom:0.75rem;">
+  <label style="font-size:14px;color:var(--text-secondary);white-space:nowrap;min-width:110px;">Flashiness</label>
+  <input type="range" id="runoff" min="5" max="90" step="1" value="25" style="flex:1;" />
+  <span id="runoffOut" style="font-size:14px;font-weight:500;min-width:38px;">25%</span>
+</div>
+<div style="display:flex;align-items:center;gap:12px;margin-bottom:0.75rem;">
+  <label style="font-size:14px;color:var(--text-secondary);white-space:nowrap;min-width:110px;">Groundwater leakage</label>
+  <input type="range" id="leakage" min="0" max="50" step="1" value="0" style="flex:1;" />
+  <span id="leakageOut" style="font-size:14px;font-weight:500;min-width:38px;">0%</span>
+</div>
+<div style="display:flex;align-items:center;gap:12px;margin-bottom:1rem;flex-wrap:wrap;">
+  <label style="font-size:14px;display:flex;align-items:center;gap:6px;">
+    <input type="checkbox" id="deforest" />
+    Compare: remove vegetation partway through (Hubbard Brook style)
+  </label>
+  <button id="shuffle" style="white-space:nowrap;margin-left:auto;"><i class="ti ti-refresh" style="font-size:16px;vertical-align:-3px;" aria-hidden="true"></i> New weather</button>
+</div>
+<p id="cutNote" style="font-size:13px;color:var(--text-secondary);margin:0 0 1rem;display:none;"></p>
+
+<p style="font-size:13px;color:var(--text-secondary);margin:0 0 0.75rem;">Precipitation (mm/day)</p>
+<div style="position:relative;height:110px;margin-bottom:4px;">
+  <canvas id="precipChart" role="img" aria-label="Daily precipitation bar chart over the simulated period, by month">Precipitation time series.</canvas>
+</div>
+<p style="font-size:13px;color:var(--text-secondary);margin:1rem 0 0.75rem;">Streamflow, Q (mm/day)</p>
+<div style="position:relative;height:200px;margin-bottom:1.5rem;">
+  <canvas id="qChart" role="img" aria-label="Hydrograph of streamflow over the simulated period, by month">Streamflow time series.</canvas>
+</div>
+
+<p style="font-size:13px;color:var(--text-secondary);margin:0 0 0.75rem;">Storage (mm)</p>
+<div style="position:relative;height:170px;margin-bottom:1.5rem;">
+  <canvas id="sChart" role="img" aria-label="Storage time series over the simulated period, by month">Storage time series.</canvas>
+</div>
+
+<div style="display:flex;align-items:center;gap:12px;margin-bottom:0.75rem;">
+  <label style="font-size:14px;color:var(--text-secondary);">Water balance window</label>
+  <select id="window">
+    <option value="30">Last 30 days</option>
+    <option value="365">Last full year</option>
+    <option value="all" selected>Full simulation</option>
+  </select>
+</div>
+<div id="metrics"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<script>
+(function(){
+  function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+  let seed = 42;
+
+  const climates = {
+    mediterranean:{Pannual:600, peakWetDay:15, Pamp:0.85, Tmean:15, Tamp:9, peakTday:200, petCoeff:0.13},
+    subtropical:{Pannual:1250, peakWetDay:190, Pamp:0.25, Tmean:18, Tamp:11, peakTday:200, petCoeff:0.13},
+    continental:{Pannual:820, peakWetDay:170, Pamp:0.35, Tmean:8, Tamp:16, peakTday:200, petCoeff:0.12},
+    arid:{Pannual:260, peakWetDay:60, Pamp:0.5, Tmean:20, Tamp:10, peakTday:200, petCoeff:0.19}
+  };
+  const vegs = {
+    forest:{etFactor:0.92, bucketK:0.015},
+    grass:{etFactor:0.62, bucketK:0.04},
+    sparse:{etFactor:0.35, bucketK:0.08}
+  };
+  const monthNames=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+
+  let charts = {};
+
+  function seasonalFactor(day, peakDay, amp){
+    return Math.max(0.03, 1 + amp*Math.cos(2*Math.PI*(day-peakDay)/365));
+  }
+
+  function genWeather(c, N){
+    const rng = mulberry32(seed);
+    const baseStormProb = 0.28;
+    const meanStormDepth = c.Pannual/(365*baseStormProb);
+    const P=[], T=[];
+    for(let d=0; d<N; d++){
+      const doy = d%365;
+      const temp = c.Tmean + c.Tamp*Math.cos(2*Math.PI*(doy-c.peakTday)/365);
+      T.push(temp);
+      const sf = seasonalFactor(doy, c.peakWetDay, c.Pamp);
+      let precip = 0;
+      if(rng() < baseStormProb*sf){
+        precip = -meanStormDepth*Math.log(rng())*sf;
+      }
+      P.push(precip);
+    }
+    return {P,T};
+  }
+
+  function runModel(P, T, c, vegKey, runoffRatio, leakage, N, cutDay, cutVegKey){
+    let S = 40, snow = 0;
+    const v0 = vegs[vegKey];
+    const Q=[], Sarr=[], ET=[];
+    for(let d=0; d<N; d++){
+      const v = (cutDay!=null && d>=cutDay) ? vegs[cutVegKey] : v0;
+      const temp = T[d];
+      const precip = P[d];
+      let effectiveP = 0;
+      if(temp < 0){
+        snow += precip;
+      } else {
+        const melt = Math.min(snow, 3.5*Math.max(0,temp));
+        snow -= melt;
+        effectiveP = precip + melt;
+      }
+      const quick = effectiveP*runoffRatio;
+      const infil = effectiveP - quick;
+      S += infil;
+
+      const pet = Math.max(0, c.petCoeff*temp);
+      const actualET = Math.min(pet*v.etFactor, S);
+      S -= actualET;
+
+      const baseTotal = v.bucketK*S;
+      const leaked = baseTotal*leakage;
+      const baseToStream = baseTotal - leaked;
+      S -= baseTotal;
+      if(S<0) S=0;
+
+      Q.push(quick+baseToStream);
+      Sarr.push(S);
+      ET.push(actualET);
+    }
+    return {Q,Sarr,ET};
+  }
+
+  function monthLabel(day){
+    const year = Math.floor(day/365)+1;
+    const doy = day%365;
+    const m = Math.min(11, Math.floor(doy/30.42));
+    return monthNames[m]+' Y'+year;
+  }
+
+  function destroyCharts(){ Object.values(charts).forEach(ch=>ch && ch.destroy()); }
+
+  function sum(arr,start,end){let s=0;for(let i=start;i<end;i++)s+=arr[i];return s;}
+
+  let lastData = null;
+
+  function render(){
+    const climateKey = document.getElementById('climate').value;
+    const vegKey = document.getElementById('veg').value;
+    const runoffRatio = +document.getElementById('runoff').value/100;
+    const leakage = +document.getElementById('leakage').value/100;
+    const years = +document.getElementById('years').value;
+    const compare = document.getElementById('deforest').checked;
+    const N = years*365;
+    const c = climates[climateKey];
+
+    const {P,T} = genWeather(c, N);
+    const control = runModel(P,T,c,vegKey,runoffRatio,leakage,N,null,null);
+    let treatment = null;
+    let cutDay = null;
+    if(compare){
+      cutDay = Math.floor(N/2);
+      treatment = runModel(P,T,c,vegKey,runoffRatio,leakage,N,cutDay,'sparse');
+    }
+
+    const cutNote = document.getElementById('cutNote');
+    if(compare){
+      cutNote.style.display='block';
+      cutNote.textContent = 'Vegetation cleared at '+monthLabel(cutDay)+'. Solid line: undisturbed control. Dashed line: cleared watershed.';
+    } else {
+      cutNote.style.display='none';
+    }
+
+    const labels = Array.from({length:N},(_,i)=>monthLabel(i));
+    destroyCharts();
+
+    const gridColor = '#e1e0d9';
+    const muted = '#898781';
+    const tickLimit = Math.min(24, years*4);
+    const axisOpts = {ticks:{color:muted,autoSkip:true,maxTicksLimit:tickLimit,font:{size:11}},grid:{color:gridColor,display:false}};
+
+    charts.precip = new Chart(document.getElementById('precipChart'), {
+      type:'bar',
+      data:{labels, datasets:[{data:P, backgroundColor:'#378ADD', barThickness:1.2}]},
+      options:{responsive:true,maintainAspectRatio:false,
+        plugins:{legend:{display:false},tooltip:{enabled:false}},
+        scales:{x:{...axisOpts, ticks:{...axisOpts.ticks, maxRotation:0}}, y:{reverse:true, ticks:{color:muted,font:{size:11}}, grid:{color:gridColor}}}}
+    });
+
+    const qDatasets = [{label:'Control', data:control.Q, borderColor:'#1D9E75', backgroundColor:'rgba(29,158,117,0.1)', fill:!compare, pointRadius:0, borderWidth:1.5, tension:0.15}];
+    if(compare) qDatasets.push({label:'Cleared', data:treatment.Q, borderColor:'#D85A30', pointRadius:0, borderWidth:1.5, borderDash:[4,3], tension:0.15});
+    charts.q = new Chart(document.getElementById('qChart'), {
+      type:'line',
+      data:{labels, datasets:qDatasets},
+      options:{responsive:true,maintainAspectRatio:false,
+        plugins:{legend:{display:compare, labels:{color:'#52514e', font:{size:11}}}},
+        scales:{x:axisOpts, y:{ticks:{color:muted,font:{size:11}}, grid:{color:gridColor}, title:{display:true,text:'mm/day',color:muted,font:{size:11}}}}}
+    });
+
+    const sDatasets = [{label:'Control', data:control.Sarr, borderColor:'#1D9E75', pointRadius:0, borderWidth:1.5}];
+    if(compare) sDatasets.push({label:'Cleared', data:treatment.Sarr, borderColor:'#D85A30', pointRadius:0, borderWidth:1.5, borderDash:[4,3]});
+    charts.s = new Chart(document.getElementById('sChart'), {
+      type:'line',
+      data:{labels, datasets:sDatasets},
+      options:{responsive:true,maintainAspectRatio:false,
+        plugins:{legend:{display:compare, labels:{color:'#52514e', font:{size:11}}}},
+        scales:{x:axisOpts, y:{ticks:{color:muted,font:{size:11}}, grid:{color:gridColor}, title:{display:true,text:'mm',color:muted,font:{size:11}}}}}
+    });
+
+    lastData = {P,control,treatment,N,cutDay,compare};
+    updateMetrics();
+  }
+
+  function metricCards(label,P,Q,S,ET,start,end){
+    const Psum = sum(P,start,end), Qsum = sum(Q,start,end), ETsum = sum(ET,start,end);
+    const dS = S[end-1] - (start>0 ? S[start-1] : S[0]);
+    const closure = Psum - Qsum - ETsum - dS;
+    const rows = [
+      ['P',Psum.toFixed(0)],['Q',Qsum.toFixed(0)],['ET',ETsum.toFixed(0)],['ΔS',dS.toFixed(0)],['Closure',closure.toFixed(1)]
+    ];
+    return `<div style="margin-bottom:8px;">
+      <p style="font-size:13px;color:var(--text-secondary);margin:0 0 6px;">${label}</p>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:10px;">
+        ${rows.map(([l,v])=>`<div style="background:var(--surface-1);border-radius:var(--radius);padding:0.75rem;">
+          <p style="font-size:12px;color:var(--text-secondary);margin:0 0 4px;">${l}</p>
+          <p style="font-size:18px;font-weight:500;margin:0;">${v} mm</p>
+        </div>`).join('')}
+      </div>
+    </div>`;
+  }
+
+  function updateMetrics(){
+    if(!lastData) return;
+    const {P,control,treatment,N,compare} = lastData;
+    const win = document.getElementById('window').value;
+    const windowDays = win==='all' ? N : Math.min(N, +win);
+    const start = N - windowDays;
+    let html = metricCards('Control', P, control.Q, control.Sarr, control.ET, start, N);
+    if(compare){
+      html += metricCards('Cleared watershed', P, treatment.Q, treatment.Sarr, treatment.ET, start, N);
+    }
+    document.getElementById('metrics').innerHTML = html;
+  }
+
+  document.getElementById('runoff').addEventListener('input', e=>{
+    document.getElementById('runoffOut').textContent = e.target.value+'%';
+    render();
+  });
+  document.getElementById('leakage').addEventListener('input', e=>{
+    document.getElementById('leakageOut').textContent = e.target.value+'%';
+    render();
+  });
+  document.getElementById('climate').addEventListener('change', render);
+  document.getElementById('veg').addEventListener('change', render);
+  document.getElementById('years').addEventListener('change', render);
+  document.getElementById('deforest').addEventListener('change', render);
+  document.getElementById('window').addEventListener('change', updateMetrics);
+  document.getElementById('shuffle').addEventListener('click', ()=>{
+    seed = Math.floor(Math.random()*100000);
+    render();
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
